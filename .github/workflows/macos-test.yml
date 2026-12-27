@@ -1,0 +1,80 @@
+# temporaire : essai de la tâche macOS seule
+name: macos-test
+on:
+  push:
+    branches: ['macos-test-*']
+permissions:
+  contents: read
+jobs:
+  macos:
+    name: ${{ matrix.variant }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: wx326-zlibsys
+            wx: 3.2.6
+            zlib: sys
+          - variant: wx328-builtin
+            wx: 3.2.8
+            zlib: builtin
+    env:
+      WX_VERSION: ${{ matrix.wx }}
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pré-version
+        id: ver
+        shell: bash
+        run: |
+          pre="dev.${GITHUB_RUN_NUMBER}"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF_NAME#v}"; pre=""; [[ "$v" == *-* ]] && pre="${v#*-}"
+          fi
+          echo "pre=$pre" >> "$GITHUB_OUTPUT"
+      - name: Cache wxWidgets
+        id: wxcache
+        uses: actions/cache@v5
+        with:
+          path: ~/wx-universal
+          key: wx-${{ env.WX_VERSION }}-universal-macos11-${{ matrix.variant }}
+      - name: wxWidgets universel (arm64 + x86_64, macOS 11)
+        if: steps.wxcache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL -o wx.tar.bz2 \
+            https://github.com/wxWidgets/wxWidgets/releases/download/v$WX_VERSION/wxWidgets-$WX_VERSION.tar.bz2
+          tar xjf wx.tar.bz2
+          mkdir wxbuild && cd wxbuild
+          ../wxWidgets-$WX_VERSION/configure --prefix="$HOME/wx-universal" \
+            --with-osx_cocoa --enable-universal_binary=arm64,x86_64 \
+            --with-macosx-version-min=11.0 --with-opengl \
+            --with-libpng=builtin --with-libjpeg=builtin --with-libtiff=builtin \
+            --with-zlib=${{ matrix.zlib }} --with-expat=builtin --with-regex=builtin \
+            --without-liblzma --disable-webview --disable-mediactrl
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+      - name: Compilation
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPD_WITH_GDAL=OFF \
+            -DwxWidgets_CONFIG_EXECUTABLE="$HOME/wx-universal/bin/wx-config" \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DPD_PRE="${{ steps.ver.outputs.pre }}"
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+          (cd build && ctest --output-on-failure)
+          lipo -info build/libPersonalDepth_pi.dylib
+          otool -L build/libPersonalDepth_pi.dylib
+          cmake --build build --target pd-package
+      - uses: actions/upload-artifact@v6
+        with:
+          name: darwin-wx32-${{ matrix.variant }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+      - name: Contrôle (test temporaire)
+        run: |
+          xcodebuild -version
+          mkdir x && tar -xzf dist/*.tar.gz -C x
+          so=$(find x -name libPersonalDepth_pi.dylib)
+          lipo -info "$so"
+          otool -L "$so"
+          otool -L "$HOME"/wx-universal/lib/libwx_baseu-3.2.dylib

@@ -1,0 +1,285 @@
+# Load test of the packages built by one run of build.yml: import, load and draw in OpenCPN.
+# Only for the branch load-test; not part of any pull request.
+name: load-test
+
+on:
+  push:
+    branches: [load-test]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PACKAGES_RUN: '52179468835'
+
+jobs:
+  native:
+    name: ${{ matrix.id }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: check-ubuntu-24.04-x86_64
+            runner: ubuntu-24.04
+            image: ubuntu:24.04
+            platform: linux/amd64
+            source: ppa
+            artifact: ubuntu-x86_64-6
+            tuple: 'ubuntu-x86_64:24.04'
+            arch: x86_64
+            minutes: 35
+            step_minutes: 25
+          - id: ubuntu-26.04-x86_64
+            runner: ubuntu-24.04
+            image: ubuntu:26.04
+            platform: linux/amd64
+            source: ppa
+            artifact: ubuntu-x86_64-8
+            tuple: 'ubuntu-x86_64:26.04'
+            arch: x86_64
+            minutes: 35
+            step_minutes: 25
+          - id: debian-13-x86_64
+            runner: ubuntu-24.04
+            image: debian:trixie
+            platform: linux/amd64
+            source: backports
+            artifact: debian-x86_64-1
+            tuple: 'debian-x86_64:13'
+            arch: x86_64
+            minutes: 35
+            step_minutes: 25
+          # the Debian 12 package, in the OpenCPN of Ubuntu 24.04
+          - id: debian-12-x86_64-on-ubuntu-24.04
+            runner: ubuntu-24.04
+            image: ubuntu:24.04
+            platform: linux/amd64
+            source: ppa
+            artifact: debian-x86_64-0
+            tuple: 'debian-x86_64:12'
+            arch: x86_64
+            minutes: 35
+            step_minutes: 25
+          - id: ubuntu-24.04-arm64
+            runner: ubuntu-24.04-arm
+            image: ubuntu:24.04
+            platform: linux/arm64
+            source: ppa
+            artifact: ubuntu-arm64-7
+            tuple: 'ubuntu-arm64:24.04'
+            arch: arm64
+            minutes: 35
+            step_minutes: 25
+          - id: ubuntu-26.04-arm64
+            runner: ubuntu-24.04-arm
+            image: ubuntu:26.04
+            platform: linux/arm64
+            source: ppa
+            artifact: ubuntu-arm64-9
+            tuple: 'ubuntu-arm64:26.04'
+            arch: arm64
+            minutes: 35
+            step_minutes: 25
+          - id: debian-13-arm64
+            runner: ubuntu-24.04-arm
+            image: debian:trixie
+            platform: linux/arm64
+            source: backports
+            artifact: debian-arm64-3
+            tuple: 'debian-arm64:13'
+            arch: arm64
+            minutes: 35
+            step_minutes: 25
+          # the Debian 12 package, in the OpenCPN of Ubuntu 24.04
+          - id: debian-12-arm64-on-ubuntu-24.04
+            runner: ubuntu-24.04-arm
+            image: ubuntu:24.04
+            platform: linux/arm64
+            source: ppa
+            artifact: debian-arm64-2
+            tuple: 'debian-arm64:12'
+            arch: arm64
+            minutes: 35
+            step_minutes: 25
+          - id: debian-13-armhf
+            runner: ubuntu-24.04-arm
+            image: debian:trixie
+            platform: linux/arm/v7
+            source: backports
+            artifact: debian-armhf-5
+            tuple: 'debian-armhf:13'
+            arch: armhf
+            minutes: 150
+            step_minutes: 135
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: pkg
+          run-id: ${{ env.PACKAGES_RUN }}
+          github-token: ${{ github.token }}
+      - name: Check the package
+        env:
+          TUPLE: ${{ matrix.tuple }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          ls -l pkg
+          xml=$(tar -xzOf pkg/*.tar.gz --wildcards '*/metadata.xml')
+          tag() { sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" <<<"$xml" | head -1; }
+          echo "package: $(tag target):$(tag target-version) $(tag target-arch)"
+          [ "$(tag target):$(tag target-version)" = "$TUPLE" ]
+          [ "$(tag target-arch)" = "$ARCH" ]
+          sha256sum pkg/*.tar.gz
+      - name: Can the CPU run 32-bit ARM code?
+        id: cpu
+        if: matrix.arch == 'armhf'
+        run: |
+          if docker run --rm --platform linux/arm/v7 debian:trixie true; then
+            echo "native=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "native=false" >>"$GITHUB_OUTPUT"
+          fi
+      - name: 32-bit ARM emulation
+        if: matrix.arch == 'armhf' && steps.cpu.outputs.native == 'false'
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm
+      - name: Import, load and draw
+        timeout-minutes: ${{ matrix.step_minutes }}
+        env:
+          IMAGE: ${{ matrix.image }}
+          PLATFORM: ${{ matrix.platform }}
+          SOURCE: ${{ matrix.source }}
+          EMULATED: ${{ steps.cpu.outputs.native == 'false' }}
+          ID: ${{ matrix.id }}
+        run: |
+          mkdir -p out
+          welcome=120 settle=40 how=native
+          if [ "$EMULATED" = true ]; then welcome=600 settle=180 how="emulated (QEMU)"; fi
+          echo "execution: $how" | tee out/execution.txt
+          docker run --rm --platform "$PLATFORM" \
+            -v "$PWD/load-test:/lt:ro" -v "$PWD/pkg:/in:ro" -v "$PWD/out:/out" \
+            -e PD_WELCOME="$welcome" -e PD_SETTLE="$settle" -e PD_ID="$ID" \
+            "$IMAGE" bash /lt/container.sh "$SOURCE"
+      - name: Summary
+        if: always()
+        env:
+          ID: ${{ matrix.id }}
+        run: |
+          {
+            echo "### $ID"
+            echo '```'
+            cat out/execution.txt out/summary.txt 2>/dev/null || echo "no summary"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: load-${{ matrix.id }}
+          path: out
+          if-no-files-found: warn
+
+  flatpak:
+    name: flatpak-25.08-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: flatpak-${{ matrix.arch }}
+          path: pkg
+          run-id: ${{ env.PACKAGES_RUN }}
+          github-token: ${{ github.token }}
+      - name: Check the package
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          ls -l pkg
+          xml=$(tar -xzOf pkg/*.tar.gz --wildcards '*/metadata.xml')
+          tag() { sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" <<<"$xml" | head -1; }
+          echo "package: $(tag target):$(tag target-version) $(tag target-arch)"
+          [ "$(tag target):$(tag target-version)" = "flatpak-$ARCH:25.08" ]
+          sha256sum pkg/*.tar.gz
+      - name: Import, load and draw
+        timeout-minutes: 35
+        env:
+          PD_ID: flatpak-25.08-${{ matrix.arch }}
+        run: bash load-test/flatpak.sh "$PWD/pkg" "$PWD/out"
+      - name: Summary
+        if: always()
+        env:
+          ID: flatpak-25.08-${{ matrix.arch }}
+        run: |
+          {
+            echo "### $ID"
+            echo '```'
+            cat out/summary.txt 2>/dev/null || echo "no summary"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: load-flatpak-25.08-${{ matrix.arch }}
+          path: out
+          if-no-files-found: warn
+
+  content:
+    name: package content
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: all
+          run-id: ${{ env.PACKAGES_RUN }}
+          github-token: ${{ github.token }}
+      - name: Check every package
+        run: bash load-test/content.sh all out
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: content
+          path: out
+          if-no-files-found: warn
+
+  summary:
+    name: summary table
+    needs: [native, flatpak, content]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          path: results
+      - name: Table
+        run: |
+          bash load-test/summary.sh "$(find results -name content.tsv | head -1)" results | tee table.md
+          cat table.md >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: summary-table
+          path: table.md

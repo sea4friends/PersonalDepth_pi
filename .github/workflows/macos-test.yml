@@ -13,11 +13,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: wx326-zlibsys
+          - variant: wx326-patch
             wx: 3.2.6
             zlib: sys
           - variant: wx328-builtin
             wx: 3.2.8
+            zlib: builtin
+          - variant: wx329-builtin
+            wx: 3.2.9
             zlib: builtin
     env:
       WX_VERSION: ${{ matrix.wx }}
@@ -45,6 +48,9 @@ jobs:
           curl -sSL -o wx.tar.bz2 \
             https://github.com/wxWidgets/wxWidgets/releases/download/v$WX_VERSION/wxWidgets-$WX_VERSION.tar.bz2
           tar xjf wx.tar.bz2
+          if [ "${{ matrix.variant }}" = wx326-patch ]; then
+            sed -i '' 's/ || defined(TARGET_OS_MAC)$//' "wxWidgets-$WX_VERSION/src/png/pngpriv.h"
+          fi
           mkdir wxbuild && cd wxbuild
           ../wxWidgets-$WX_VERSION/configure --prefix="$HOME/wx-universal" \
             --with-osx_cocoa --enable-universal_binary=arm64,x86_64 \

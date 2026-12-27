@@ -41,5 +41,16 @@ ldd "$(find /tmp/unpack -name libPersonalDepth_pi.so)" >/out/ldd.txt 2>&1 || tru
 apt_get xvfb xauth xdotool imagemagick openbox wmctrl mesa-utils libgl1-mesa-dri fonts-dejavu-core
 
 useradd --create-home tester
+
+# Ubuntu 26.04 decodes images with glycin, in a bwrap sandbox, as on a desktop. Without the sandbox glycin writes
+# a warning to file descriptor 2; OpenCPN started without a terminal has its X connection there and exits.
+# So the sandbox must work in this container (see the workflow).
+if dpkg-query -W glycin-loaders >/dev/null 2>&1; then
+  if ! runuser -u tester -- bwrap --unshare-all --die-with-parent --ro-bind / / --dev /dev true; then
+    echo "container: bwrap cannot make its sandbox here" >&2
+    exit 1
+  fi
+  echo "image loader sandbox: works" >>/out/versions.txt
+fi
 chown -R tester /out
 runuser -u tester -- env HOME=/home/tester LANG=C.UTF-8 LC_ALL=C.UTF-8 bash /lt/gui.sh native /in /out

@@ -42,6 +42,8 @@ jobs:
             arch: x86_64
             minutes: 35
             step_minutes: 25
+            # the image loaders need a working bwrap sandbox, see container.sh
+            sandbox: true
           - id: debian-13-x86_64
             runner: ubuntu-24.04
             image: debian:trixie
@@ -83,6 +85,8 @@ jobs:
             arch: arm64
             minutes: 35
             step_minutes: 25
+            # the image loaders need a working bwrap sandbox, see container.sh
+            sandbox: true
           - id: debian-13-arm64
             runner: ubuntu-24.04-arm
             image: debian:trixie
@@ -150,6 +154,9 @@ jobs:
         uses: docker/setup-qemu-action@v4
         with:
           platforms: arm
+      - name: Let the container make user namespaces
+        if: matrix.sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Import, load and draw
         timeout-minutes: ${{ matrix.step_minutes }}
         env:
@@ -158,12 +165,15 @@ jobs:
           SOURCE: ${{ matrix.source }}
           EMULATED: ${{ steps.cpu.outputs.native == 'false' }}
           ID: ${{ matrix.id }}
+          SANDBOX: ${{ matrix.sandbox }}
         run: |
           mkdir -p out
+          opts=()
+          [ "$SANDBOX" != true ] || opts=(--security-opt seccomp=unconfined --security-opt apparmor=unconfined)
           welcome=120 settle=40 how=native
           if [ "$EMULATED" = true ]; then welcome=600 settle=180 how="emulated (QEMU)"; fi
           echo "execution: $how" | tee out/execution.txt
-          docker run --rm --platform "$PLATFORM" \
+          docker run --rm --platform "$PLATFORM" "${opts[@]}" \
             -v "$PWD/load-test:/lt:ro" -v "$PWD/pkg:/in:ro" -v "$PWD/out:/out" \
             -e PD_WELCOME="$welcome" -e PD_SETTLE="$settle" -e PD_ID="$ID" \
             "$IMAGE" bash /lt/container.sh "$SOURCE"

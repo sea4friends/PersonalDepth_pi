@@ -1,0 +1,91 @@
+# Temporary: does the macOS package load in the official OpenCPN 5.14.2? Not part of any pull request.
+name: macos-load-test
+on:
+  push:
+    branches: ['macos-test-5', 'macos-test-6']
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      WX_VERSION: 3.2.9
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v5
+        id: c1
+        with: { path: ~/wx-universal, key: wx329-loadtest-default }
+      - uses: actions/cache/restore@v5
+        id: c2
+        with: { path: ~/wx-nodebug, key: wx329-loadtest-nodebug }
+      - name: wxWidgets source
+        if: steps.c1.outputs.cache-hit != 'true' || steps.c2.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL -o wx.tar.bz2 \
+            https://github.com/wxWidgets/wxWidgets/releases/download/v$WX_VERSION/wxWidgets-$WX_VERSION.tar.bz2
+          tar xjf wx.tar.bz2
+          cat > wx.sh <<'S'
+          set -e
+          prefix=$1; shift
+          mkdir "wxbuild-$(basename "$prefix")"; cd "wxbuild-$(basename "$prefix")"
+          ../wxWidgets-$WX_VERSION/configure --prefix="$prefix" \
+            --with-osx_cocoa --enable-universal_binary=arm64,x86_64 \
+            --with-macosx-version-min=11.0 --with-opengl \
+            --with-libpng=builtin --with-libjpeg=builtin --with-libtiff=builtin \
+            --with-zlib=builtin --with-expat=builtin --with-regex=builtin \
+            --without-liblzma --disable-webview --disable-mediactrl "$@" >configure.log
+          make -j"$(sysctl -n hw.ncpu)" >make.log 2>&1 || { tail -50 make.log; exit 1; }
+          make install >install.log 2>&1
+          S
+      - name: wxWidgets as in the recipe
+        if: steps.c1.outputs.cache-hit != 'true'
+        run: bash wx.sh "$HOME/wx-universal"
+      - uses: actions/cache/save@v5
+        if: steps.c1.outputs.cache-hit != 'true'
+        with: { path: ~/wx-universal, key: wx329-loadtest-default }
+      - name: wxWidgets with --disable-debug_flag
+        if: steps.c2.outputs.cache-hit != 'true'
+        run: bash wx.sh "$HOME/wx-nodebug" --disable-debug_flag
+      - uses: actions/cache/save@v5
+        if: steps.c2.outputs.cache-hit != 'true'
+        with: { path: ~/wx-nodebug, key: wx329-loadtest-nodebug }
+      - name: Plugin, three variants
+        run: |
+          build() { # build <name> <pre> <wx prefix> [cmake arguments]
+            local n=$1 pre=$2 wx=$3; shift 3
+            rm -rf dist
+            cmake -S . -B "build-$n" -DCMAKE_BUILD_TYPE=Release -DPD_WITH_GDAL=OFF \
+              -DwxWidgets_CONFIG_EXECUTABLE="$wx/bin/wx-config" \
+              -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+              -DPD_PRE="$pre" "$@"
+            cmake --build "build-$n" -j"$(sysctl -n hw.ncpu)"
+            (cd "build-$n" && ctest --output-on-failure)
+            cmake --build "build-$n" --target pd-package
+            mkdir -p "packages/$n"; mv dist/*.tar.gz "packages/$n/"
+            "$wx/bin/wx-config" --cxxflags
+          }
+          set -e
+          build unfixed-329 dev.501 "$HOME/wx-universal"
+          build cand-a dev.502 "$HOME/wx-universal" -DCMAKE_CXX_FLAGS=-DwxDEBUG_LEVEL=0
+          build cand-b dev.503 "$HOME/wx-nodebug"
+      - name: The author's beta.15 and OpenCPN 5.14.2
+        run: |
+          mkdir -p packages/author-beta15
+          f=PersonalDepth-0.1.0-beta.15_darwin-wx32-10-universal.tar.gz
+          curl -sSfL -o "packages/author-beta15/$f" "https://github.com/margouilla/PersonalDepth_pi/releases/download/v0.1.0-beta.15/$f"
+          curl -sSfL -o ocpn.pkg 'https://github.com/OpenCPN/OpenCPN/releases/download/Release_5.14.2/OpenCPN_5.14.2-universal%2B18284.bd6986a08-14.pkg'
+          shasum -a 256 -c - <<S
+          3e90d5d5aae4cec7ea14242ce0b95f091793c09fde935dc31d1b513b927c2db2  packages/author-beta15/$f
+          cf56e9c55c2d72cae5ae3013876139f61b7757edc9777a022bddedc11fc3922b  ocpn.pkg
+          S
+          sudo installer -pkg ocpn.pkg -target /
+      - uses: actions/upload-artifact@v6
+        with: { name: packages, path: packages, if-no-files-found: error }
+      - name: Load test
+        timeout-minutes: 50
+        run: bash load-test/mac.sh "$PWD/packages" "$PWD/results"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: results, path: results }

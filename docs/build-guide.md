@@ -6,6 +6,22 @@ This guide describes how every package of the plugin is built. It is based on co
 
 The 13 Linux, Flatpak and Windows packages, their hashes and their load results come from [build run 52179468835](https://github.com/sea4friends/PersonalDepth_pi/actions/runs/52179468835) and [load test run 52184951668](https://github.com/sea4friends/PersonalDepth_pi/actions/runs/52184951668), at commit `f68b359`. Since that commit only the macOS job changed. The macOS results come from [run 52194452511](https://github.com/sea4friends/PersonalDepth_pi/actions/runs/52194452511) on a test branch (section 6). The Windows load test ran outside GitHub. Some findings in section 5 come from earlier tests at `688459d8`.
 
+### What was tested, in short
+
+| Platform | Builds | Installs | Loads | Draws | Tested in |
+|---|---|---|---|---|---|
+| Ubuntu 24.04 x86_64, arm64 | yes | yes | yes | yes | OpenCPN 5.14.2, Ubuntu 24.04 container |
+| Ubuntu 26.04 x86_64, arm64 | yes | yes | yes | yes | OpenCPN 5.14.2, Ubuntu 26.04 container with a relaxed sandbox |
+| Flatpak 25.08 x86_64, aarch64 | yes | yes | yes | yes | OpenCPN 5.14.2 from Flathub |
+| Debian 13 x86_64, arm64 | yes | yes | yes | yes | OpenCPN 5.14.1, Debian 13 container |
+| Debian 13 armhf | yes | yes | yes | yes | OpenCPN 5.14.1, Debian 13 container, emulated |
+| Debian 12 x86_64, arm64 | yes | yes | yes | yes | OpenCPN 5.14.2, Ubuntu 24.04 container |
+| Debian 12 armhf | yes | not tested | not tested | not tested | package content only |
+| Windows (32-bit OpenCPN) | yes | yes | yes | yes | OpenCPN 5.14.2, Windows 10 virtual machine |
+| macOS universal | yes, test branch | yes | yes | yes | OpenCPN 5.14.2, macOS 15 virtual machine; x86_64 through Rosetta |
+
+"Installs" means the import with `opencpn-cmd`. Section 2 has the details per package. Section 7 says how it was tested and what was not tested.
+
 ## 2. All platforms
 
 Meaning of "Whose":
